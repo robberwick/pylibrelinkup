@@ -28,6 +28,25 @@ client = PyLibreLinkUp(email='your_username', password='your_password')
 client.authenticate()
 ```
 
+### Terms of use and privacy policy
+
+LibreLinkUp periodically asks account holders to (re-)accept Abbott's terms of use or privacy policy. When that happens, `authenticate()` raises `TermsOfUseError` or `PrivacyPolicyError`. The official LibreLinkUp app does not always show this prompt, so the account can stay blocked for third-party clients.
+
+Once the account holder has agreed to the updated documents, pass `accept_terms=True` to accept the pending step and continue logging in:
+
+```python
+from pylibrelinkup import PrivacyPolicyError, PyLibreLinkUp, TermsOfUseError
+
+client = PyLibreLinkUp(email='your_username', password='your_password')
+try:
+    client.authenticate()
+except (TermsOfUseError, PrivacyPolicyError):
+    # Ask the account holder first, then:
+    client.authenticate(accept_terms=True)
+```
+
+Acceptance is never automatic: without `accept_terms=True` the library does not accept anything on the user's behalf.
+
 ### Getting Patient List
 
 You can fetch the list of patients using the `get_patients` method:
