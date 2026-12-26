@@ -180,3 +180,159 @@ def test_authenticate_handles_null_emailday(
 
     # Verify authentication succeeded
     assert pylibrelinkup_client.client.token == "parp"
+
+
+def _login_url(fixture) -> str:
+    return f"{fixture.api_url.value}/llu/auth/login"
+
+
+def test_authenticate_does_not_accept_terms_by_default(
+    mocked_responses, pylibrelinkup_client, get_response_json
+):
+    """Test that a terms of use step is not accepted unless accept_terms=True is passed."""
+    mocked_responses.add(
+        responses.POST,
+        _login_url(pylibrelinkup_client),
+        json=get_response_json("terms_of_use_step_response.json"),
+        status=200,
+    )
+
+    # No /auth/continue/ endpoint is registered, so any attempt to call it would fail the test.
+    with pytest.raises(TermsOfUseError):
+        pylibrelinkup_client.client.authenticate()
+
+
+def test_authenticate_accepts_terms_of_use_when_requested(
+    mocked_responses, pylibrelinkup_client, get_response_json
+):
+    """Test that authenticate(accept_terms=True) accepts the terms of use and logs in again."""
+    mocked_responses.add(
+        responses.POST,
+        _login_url(pylibrelinkup_client),
+        json=get_response_json("terms_of_use_step_response.json"),
+        status=200,
+    )
+    accept = mocked_responses.add(
+        responses.POST,
+        f"{pylibrelinkup_client.api_url.value}/auth/continue/tou",
+        json={"status": 0},
+        status=200,
+    )
+    mocked_responses.add(
+        responses.POST,
+        _login_url(pylibrelinkup_client),
+        json=get_response_json("login_response.json"),
+        status=200,
+    )
+
+    pylibrelinkup_client.client.authenticate(accept_terms=True)
+
+    assert accept.call_count == 1
+    assert accept.calls[0].request.headers["authorization"] == "Bearer step-token-tou"
+    assert pylibrelinkup_client.client.token == "parp"
+
+
+def test_authenticate_accepts_terms_of_use_and_privacy_policy(
+    mocked_responses, pylibrelinkup_client, get_response_json
+):
+    """Test that consecutive terms of use and privacy policy steps are both accepted."""
+    login_url = _login_url(pylibrelinkup_client)
+    mocked_responses.add(
+        responses.POST,
+        login_url,
+        json=get_response_json("terms_of_use_step_response.json"),
+    )
+    accept_tou = mocked_responses.add(
+        responses.POST,
+        f"{pylibrelinkup_client.api_url.value}/auth/continue/tou",
+        json={"status": 0},
+    )
+    mocked_responses.add(
+        responses.POST,
+        login_url,
+        json=get_response_json("privacy_policy_step_response.json"),
+    )
+    accept_pp = mocked_responses.add(
+        responses.POST,
+        f"{pylibrelinkup_client.api_url.value}/auth/continue/pp",
+        json={"status": 0},
+    )
+    mocked_responses.add(
+        responses.POST, login_url, json=get_response_json("login_response.json")
+    )
+
+    pylibrelinkup_client.client.authenticate(accept_terms=True)
+
+    assert accept_tou.call_count == 1
+    assert accept_pp.call_count == 1
+    assert accept_pp.calls[0].request.headers["authorization"] == "Bearer step-token-pp"
+    assert pylibrelinkup_client.client.token == "parp"
+
+
+def test_authenticate_raises_terms_of_use_error_without_step_token(
+    mocked_responses, pylibrelinkup_client, get_response_json
+):
+    """Test that a terms of use step without an authTicket still raises, even with accept_terms=True."""
+    mocked_responses.add(
+        responses.POST,
+        _login_url(pylibrelinkup_client),
+        json=get_response_json("terms_of_use_response.json"),
+        status=200,
+    )
+
+    with pytest.raises(TermsOfUseError):
+        pylibrelinkup_client.client.authenticate(accept_terms=True)
+
+
+def test_authenticate_does_not_accept_email_verification(
+    mocked_responses, pylibrelinkup_client, get_response_json
+):
+    """Test that accept_terms=True does not skip email verification."""
+    mocked_responses.add(
+        responses.POST,
+        _login_url(pylibrelinkup_client),
+        json=get_response_json("email_verification_response.json"),
+        status=200,
+    )
+
+    with pytest.raises(EmailVerificationError):
+        pylibrelinkup_client.client.authenticate(accept_terms=True)
+
+
+def test_authenticate_stops_after_too_many_steps(
+    mocked_responses, pylibrelinkup_client, get_response_json
+):
+    """Test that authenticate gives up if the API keeps asking for the same step."""
+    mocked_responses.add(
+        responses.POST,
+        _login_url(pylibrelinkup_client),
+        json=get_response_json("terms_of_use_step_response.json"),
+    )
+    mocked_responses.add(
+        responses.POST,
+        f"{pylibrelinkup_client.api_url.value}/auth/continue/tou",
+        json={"status": 0},
+    )
+
+    with pytest.raises(AuthenticationError):
+        pylibrelinkup_client.client.authenticate(accept_terms=True)
+
+
+def test_authenticate_raises_on_failed_step_acceptance(
+    mocked_responses, pylibrelinkup_client, get_response_json
+):
+    """Test that an HTTP error while accepting a step is raised to the caller."""
+    mocked_responses.add(
+        responses.POST,
+        _login_url(pylibrelinkup_client),
+        json=get_response_json("terms_of_use_step_response.json"),
+    )
+    mocked_responses.add(
+        responses.POST,
+        f"{pylibrelinkup_client.api_url.value}/auth/continue/tou",
+        json={"status": 2},
+        status=401,
+    )
+
+    with pytest.raises(requests.exceptions.HTTPError):
+        pylibrelinkup_client.client.authenticate(accept_terms=True)
